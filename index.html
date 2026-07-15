@@ -239,6 +239,22 @@
     width:8px;height:8px;background:var(--moss);
     border-radius:2px;transform:rotate(45deg);
   }
+  .wx{
+    margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);
+    display:flex;flex-wrap:wrap;gap:8px;
+  }
+  .wx-chip{
+    display:flex;flex-direction:column;align-items:center;gap:1px;
+    background:var(--ice);border-radius:10px;
+    padding:7px 10px;min-width:62px;
+  }
+  .wx-chip .wxd{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--fjord);}
+  .wx-chip .wxi{font-size:19px;line-height:1.25;}
+  .wx-chip .wxt{font-size:12.5px;font-weight:700;}
+  .wx-chip .wxt small{font-weight:500;color:var(--fjord);}
+  .wx-chip .wxr{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--fjord);}
+  .wx-note{font-size:12.5px;color:var(--fjord-soft);font-style:italic;}
+  .popup-wx{font-size:13px;margin-top:4px;}
   footer{
     border-top:1px solid var(--line);
     padding:26px 20px 40px;text-align:center;
@@ -694,7 +710,8 @@ STOPS.forEach(s=>{
       '<div class="stop-date">'+fmtRange(s)+' · '+s.nights+'</div></div>' +
     '</div>' +
     '<div class="stop-stay"><span class="ico">🛏️</span><span>'+s.stay+'</span></div>' +
-    '<ul class="stop-hl">'+s.hl.map(h=>'<li>'+h+'</li>').join("")+'</ul>';
+    '<ul class="stop-hl">'+s.hl.map(h=>'<li>'+h+'</li>').join("")+'</ul>' +
+    '<div class="wx" id="wx-'+s.id+'"><span class="wx-note">Weer laden…</span></div>';
   function activate(){
     map.flyTo([s.lat,s.lng], 9, {duration:.8});
     stopMarkers[s.id].openPopup();
@@ -710,6 +727,91 @@ document.getElementById("btnToday").addEventListener("click", ()=>{
   const card = document.getElementById("card-"+target.id);
   if(card) card.scrollIntoView({block:"center"});
 });
+
+/* ================= WEER (Open-Meteo, gratis, geen key) ================= */
+function wxIcon(code){
+  if(code===0) return "☀️";
+  if(code<=2) return "🌤️";
+  if(code===3) return "☁️";
+  if(code===45||code===48) return "🌫️";
+  if(code>=51&&code<=57) return "🌦️";
+  if(code>=61&&code<=67) return "🌧️";
+  if(code>=71&&code<=77) return "🌨️";
+  if(code>=80&&code<=82) return "🌧️";
+  if(code>=85&&code<=86) return "🌨️";
+  if(code>=95) return "⛈️";
+  return "🌡️";
+}
+function isoDate(dt){
+  return dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")+"-"+String(dt.getDate()).padStart(2,"0");
+}
+// Which dates does each stop cover? (arrival day t/m laatste volle dag)
+function stopDates(s){
+  const out=[]; let dt=d(s.start); const en=d(s.end);
+  while(dt<en){ out.push(new Date(dt)); dt=new Date(dt.getTime()+MS_DAY); }
+  return out;
+}
+
+(async function loadWeather(){
+  try{
+    const lats = STOPS.map(s=>s.lat).join(",");
+    const lngs = STOPS.map(s=>s.lng).join(",");
+    const url = "https://api.open-meteo.com/v1/forecast?latitude="+lats+"&longitude="+lngs+
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"+
+      "&timezone=Europe%2FOslo&forecast_days=16";
+    const res = await fetch(url);
+    if(!res.ok) throw new Error("HTTP "+res.status);
+    let data = await res.json();
+    if(!Array.isArray(data)) data = [data];
+
+    STOPS.forEach((s,i)=>{
+      const box = document.getElementById("wx-"+s.id);
+      if(!box) return;
+      const daily = data[i] && data[i].daily;
+      if(!daily){ box.innerHTML='<span class="wx-note">Weer niet beschikbaar</span>'; return; }
+      const idx = {};
+      daily.time.forEach((t,j)=>{ idx[t]=j; });
+
+      const chips = [];
+      stopDates(s).forEach(dt=>{
+        const j = idx[isoDate(dt)];
+        if(j===undefined) return; // buiten de 16-daagse verwachting
+        const code = daily.weather_code[j];
+        const tmax = Math.round(daily.temperature_2m_max[j]);
+        const tmin = Math.round(daily.temperature_2m_min[j]);
+        const rain = daily.precipitation_probability_max[j];
+        chips.push(
+          '<div class="wx-chip" title="'+fmt([dt.getFullYear(),dt.getMonth()+1,dt.getDate()])+'">'+
+            '<span class="wxd">'+DAYS[dt.getDay()]+" "+dt.getDate()+'</span>'+
+            '<span class="wxi">'+wxIcon(code)+'</span>'+
+            '<span class="wxt">'+tmax+'° <small>/ '+tmin+'°</small></span>'+
+            (rain!=null ? '<span class="wxr">☂ '+rain+'%</span>' : '')+
+          '</div>');
+      });
+
+      if(chips.length){
+        box.innerHTML = chips.join("");
+        // eerste reisdag ook in de kaart-popup tonen
+        const first = stopDates(s)[0];
+        const j = idx[isoDate(first)];
+        if(j!==undefined){
+          const m = stopMarkers[s.id];
+          const extra = '<div class="popup-wx">'+wxIcon(daily.weather_code[j])+" "+
+            Math.round(daily.temperature_2m_max[j])+"° / "+
+            Math.round(daily.temperature_2m_min[j])+"° · ☂ "+
+            (daily.precipitation_probability_max[j] ?? "–")+"%</div>";
+          m.setPopupContent(m.getPopup().getContent()+extra);
+        }
+      } else {
+        box.innerHTML = '<span class="wx-note">Verwachting volgt — reisdata nog buiten de 16-daagse verwachting</span>';
+      }
+    });
+  }catch(e){
+    document.querySelectorAll(".wx").forEach(box=>{
+      box.innerHTML='<span class="wx-note">Weer kon niet geladen worden</span>';
+    });
+  }
+})();
 </script>
 </body>
 </html>
