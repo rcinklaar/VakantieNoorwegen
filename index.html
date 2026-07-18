@@ -742,6 +742,11 @@ function wxIcon(code){
   if(code>=95) return "⛈️";
   return "🌡️";
 }
+function fmtMM(mm){
+  if(mm < 0.05) return "0 mm";
+  if(mm < 1) return mm.toFixed(1).replace(".",",")+" mm";
+  return Math.round(mm)+" mm";
+}
 function isoDate(dt){
   return dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")+"-"+String(dt.getDate()).padStart(2,"0");
 }
@@ -757,7 +762,7 @@ function stopDates(s){
     const lats = STOPS.map(s=>s.lat).join(",");
     const lngs = STOPS.map(s=>s.lng).join(",");
     const url = "https://api.open-meteo.com/v1/forecast?latitude="+lats+"&longitude="+lngs+
-      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"+
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum"+
       "&timezone=Europe%2FOslo&forecast_days=16";
     const res = await fetch(url);
     if(!res.ok) throw new Error("HTTP "+res.status);
@@ -780,12 +785,13 @@ function stopDates(s){
         const tmax = Math.round(daily.temperature_2m_max[j]);
         const tmin = Math.round(daily.temperature_2m_min[j]);
         const rain = daily.precipitation_probability_max[j];
+        const mm = daily.precipitation_sum ? daily.precipitation_sum[j] : null;
         chips.push(
           '<div class="wx-chip" title="'+fmt([dt.getFullYear(),dt.getMonth()+1,dt.getDate()])+'">'+
             '<span class="wxd">'+DAYS[dt.getDay()]+" "+dt.getDate()+'</span>'+
             '<span class="wxi">'+wxIcon(code)+'</span>'+
             '<span class="wxt">'+tmax+'° <small>/ '+tmin+'°</small></span>'+
-            (rain!=null ? '<span class="wxr">☂ '+rain+'%</span>' : '')+
+            (rain!=null ? '<span class="wxr">☂ '+rain+"%"+(mm!=null ? " · "+fmtMM(mm) : "")+'</span>' : '')+
           '</div>');
       });
 
@@ -799,7 +805,8 @@ function stopDates(s){
           const extra = '<div class="popup-wx">'+wxIcon(daily.weather_code[j])+" "+
             Math.round(daily.temperature_2m_max[j])+"° / "+
             Math.round(daily.temperature_2m_min[j])+"° · ☂ "+
-            (daily.precipitation_probability_max[j] ?? "–")+"%</div>";
+            (daily.precipitation_probability_max[j] ?? "–")+"%"+
+            (daily.precipitation_sum ? " · "+fmtMM(daily.precipitation_sum[j]) : "")+"</div>";
           m.setPopupContent(m.getPopup().getContent()+extra);
         }
       } else {
